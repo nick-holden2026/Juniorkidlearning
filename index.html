@@ -28,6 +28,9 @@ canvas{width:100%;max-width:560px;border:2px dashed var(--bd);border-radius:14px
 .key{flex:1;min-width:40px;height:90px;border-radius:0 0 10px 10px;border:1px solid var(--bd)}
 .stk{font-size:44px;text-align:center;padding:10px;border-radius:14px;background:var(--acc2)}.stk.off{filter:grayscale(1);opacity:.35}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;max-width:90%;display:none;z-index:9}
+
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -38,10 +41,10 @@ canvas{width:100%;max-width:560px;border:2px dashed var(--bd);border-radius:14px
 <div class="grid" id="eras"></div><div id="elist"></div><div class="card" id="les" hidden></div></section>
 
 <section id="t_draw" hidden><div class="card"><b>🎨 Rainbow Draw &amp; Trace</b>
-<div class="row" style="margin:8px 0" id="gl"></div><canvas id="cv" width="560" height="360"></canvas>
+<div class="row" style="margin:8px 0" id="gl"></div><canvas id="cv" width="560" height="360" role="img" tabindex="0" aria-label="Drawing canvas. Draw with a finger or mouse, or press the arrow keys while it is focused."></canvas>
 <div class="row" style="margin-top:8px"><button class="ghost" id="clr">🧹 Clear</button></div></div></section>
 
-<section id="t_music" hidden><div class="card"><b>🎹 Rainbow Piano</b><p style="color:var(--mut)">Tap the keys, or press a tune to hear it play.</p>
+<section id="t_music" hidden><div class="card"><b>🎹 Rainbow Piano</b><p style="color:var(--mut)">Tap the keys, or press 1 to 8 on a keyboard, or press a tune to hear it play.</p>
 <div class="row" id="keys" style="gap:3px"></div>
 <div class="row" style="margin-top:8px"><button class="ghost" id="p1">⭐ Twinkle tune</button><button class="ghost" id="p2">🎶 Joy tune</button></div></div></section>
 
@@ -59,7 +62,7 @@ canvas{width:100%;max-width:560px;border:2px dashed var(--bd);border-radius:14px
 <div class="row" style="margin:8px 0"><input id="pn" placeholder="Child’s name" aria-label="Child name"><select id="pl" aria-label="Language"><option value="all">All 3 (EN+हिं+ગુજ)</option><option value="en">English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option></select></div>
 <label>Speed <input type="range" id="pr" min="0.6" max="1.2" step="0.05"></label>
 <p id="vi" style="color:var(--mut)"></p>
-<div class="row"><button class="ghost" id="t0">🔊 Test EN</button><button class="ghost" id="t1">🔊 Test हिन्दी</button><button class="ghost" id="t2">🔊 Test ગુજરાતી</button></div>
+<div id="vpick"></div><div class="row"><button class="ghost" id="t0">🔊 Test EN</button><button class="ghost" id="t1">🔊 Test हिन्दी</button><button class="ghost" id="t2">🔊 Test ગુજરાતી</button></div>
 <label class="row" style="margin-top:10px"><input type="checkbox" id="pu"> Unlock all 8 eras</label>
 <div class="row" style="margin-top:10px"><button id="ps">Save</button><button class="ghost" id="prs">Reset all progress</button></div>
 <p style="color:var(--mut);font-size:14px">Tip: if a language shows no voice, install it in your phone’s text-to-speech settings. Text always works.</p></div></section>
@@ -68,22 +71,46 @@ canvas{width:100%;max-width:560px;border:2px dashed var(--bd);border-radius:14px
 <script>
 const $=id=>document.getElementById(id);
 const K="tara-sneha-v2";let S={name:"",lang:"all",done:{},stars:0,mute:false,rate:.88,unlock:false,solved:0,streak:0,theme:"",spy:0};
+const DEF=JSON.parse(JSON.stringify(S));
 try{const r=localStorage.getItem(K);if(r)S={...S,...JSON.parse(r)}}catch(e){}
+function migrate(o){for(const k in DEF){const t=typeof DEF[k],a=Array.isArray(DEF[k]);if(o[k]===undefined||o[k]===null||typeof o[k]!==t||Array.isArray(o[k])!==a)o[k]=JSON.parse(JSON.stringify(DEF[k]))}o.v=2;return o}
+S=migrate(S);
 const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
 function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",3500)}
 const rnd=(a,b)=>a+Math.floor(Math.random()*(b-a+1)),shuf=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(x=>x[1]);
 // ---- Voice engine ----
 const TT="speechSynthesis" in window;let vs=[];
-function lv(){if(TT){vs=speechSynthesis.getVoices();vinfo()}}
+const VPREF=/natural|neural|online|enhanced|premium|google|siri|wavenet/i,VBAD=/compact|espeak/i;
+const VLANGS=[["en-IN","Indian English voice"],["hi-IN","Hindi voice"],["gu-IN","Gujarati voice"]];
+function lv(){if(TT){vs=speechSynthesis.getVoices();vinfo();fillVoices()}}
 if(TT){lv();speechSynthesis.addEventListener("voiceschanged",lv);setTimeout(lv,600);setTimeout(lv,1800)}
-function pk(l){const p=l.split("-")[0];return vs.find(v=>v.lang.replace("_","-")===l)||vs.find(v=>v.lang.toLowerCase().startsWith(p))}
+function vnorm(l){return l.replace("_","-").toLowerCase()}
+function vcands(l){const n=vnorm(l),p=n.split("-")[0];let c=vs.filter(v=>vnorm(v.lang)===n);
+ if(!c.length&&p==="en"){c=vs.filter(v=>vnorm(v.lang)==="en-gb");if(!c.length)c=vs.filter(v=>vnorm(v.lang).startsWith("en"))}
+ else if(!c.length)c=vs.filter(v=>vnorm(v.lang).startsWith(p));
+ const sc=v=>(VPREF.test(v.name)&&!VBAD.test(v.name)?1:0);return c.slice().sort((a,b)=>sc(b)-sc(a))}
+function vhas(l){const n=vnorm(l);return vs.some(v=>vnorm(v.lang)===n)}
+let _vw=0;
+function pk(l){const sv=S.voices&&S.voices[l];if(sv){const f=vs.find(v=>v.name===sv);if(f)return f}
+ if(l==="en-IN"&&vs.length&&!vhas("en-IN")&&!_vw){_vw=1;toast("No Indian English voice found, using the closest English one. Install English (India) in your phone’s Settings → Text-to-speech for the Indian accent.")}
+ return vcands(l)[0]}
+function vinfo(){const e=document.getElementById("vi");if(!e)return;if(!TT){e.textContent="This browser has no speech support. Text still works.";return}
+ e.textContent="Voices on this device: "+VLANGS.map(([l,n])=>n.replace(" voice","")+" "+(vhas(l)?"✅":(l==="en-IN"?"⚠️ using closest English":"❌ not installed"))).join(" · ")+". Pick the most natural one below, or install more in Settings → Text-to-speech."}
+function fillVoices(){const b=document.getElementById("vpick");if(!b||!TT)return;b.innerHTML="";
+ VLANGS.forEach(([l,lab])=>{const w=document.createElement("label");w.style.cssText="display:block;margin:6px 0;font-size:14px";w.textContent=lab;const s=document.createElement("select");s.style.cssText="width:100%;margin-top:2px";
+  const o0=document.createElement("option");o0.value="";o0.textContent="Auto (best natural voice available)";s.appendChild(o0);
+  vcands(l).forEach(v=>{const o=document.createElement("option");o.value=v.name;o.textContent=v.name+" ("+v.lang+")";s.appendChild(o)});
+  s.value=(S.voices&&S.voices[l])||"";if(s.value!==((S.voices&&S.voices[l])||""))s.value="";
+  s.onchange=()=>{S.voices=S.voices||{};if(s.value)S.voices[l]=s.value;else delete S.voices[l];save();vsample(l)};
+  w.appendChild(s);b.appendChild(w)})}
+const VSAMP={"en-IN":"Hello! This is your Indian English voice.","hi-IN":"नमस्ते! मैं आपकी हिन्दी आवाज़ हूँ।","gu-IN":"નમસ્તે! હું તમારો ગુજરાતી અવાજ છું."};
+function vsample(l){const t=VSAMP[l];sayQ([[t,l]])}
 function sayQ(items){if(S.mute)return toast("Voice is OFF (tap 🔇 to turn on)");if(!TT)return toast("This browser has no speech");speechSynthesis.cancel();
  setTimeout(()=>{try{speechSynthesis.resume()}catch(e){}const miss=[];
   items.forEach(([t,l])=>{const v=pk(l);if(!v&&!l.startsWith("en")){miss.push(l);return}
    (t.match(/[^.!?।]+[.!?।]?/g)||[t]).forEach(s=>{const u=new SpeechSynthesisUtterance(s.trim());u.lang=l;if(v)u.voice=v;u.rate=S.rate;speechSynthesis.speak(u)})});
   if(miss.length)toast("No voice installed for: "+[...new Set(miss)].join(", "))},90)}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&TT)try{speechSynthesis.resume()}catch(e){}});
-function vinfo(){const e=$("vi");if(e)e.textContent="Voices on this device — English "+(pk("en-IN")?"✅":"❌")+"  हिन्दी "+(pk("hi-IN")?"✅":"❌")+"  ગુજરાતી "+(pk("gu-IN")?"✅":"❌")}
 // ---- Data ----
 const LC=["en-IN","hi-IN","gu-IN"],LK=["en","hi","gu"];
 const ER=[["🌱","Balvatika","बालवाटिका","બાલવાટિકા"],["📘","Primary","प्राथमिक","પ્રાથમિક"],["🔬","Scholar","विद्वान","વિદ્વાન"],["🧭","Explorer","अन्वेषक","સંશોધક"],["🧪","STEM Console","स्टेम कंसोल","સ્ટેમ કન્સોલ"],["💻","Code IDE","कोड आईडीई","કોડ IDE"],["🧠","Neural AI Lab","न्यूरल AI लैब","ન્યુરલ AI લેબ"],["🏆","Mastery &amp; Future","महारत और भविष्य","નિપુણતા અને ભવિષ્ય"]].map(a=>a.map(x=>x.replace("&amp;","&")));
@@ -92,7 +119,7 @@ const LS=`1|Letters|A is for Apple 🍎|अ से अनार 🍎|અ થી 
 2|Animals|Animals and Homes|पशु और उनके घर|પ્રાણી અને ઘર|A bird lives in a nest. A lion lives in a den.|चिड़िया घोंसले में रहती है।|પક્ષી માળામાં રહે છે.|Where does a bird live?|Nest|Den|Pond|0
 2|Maths|Add and Subtract|जोड़ और घटाव|સરવાળો અને બાદબાકી|Three plus four makes seven.|तीन और चार मिलकर सात होते हैं।|ત્રણ વત્તા ચાર બરાબર સાત.|What is 6 + 5?|10|11|12|1
 3|Science|Plants Need Sun|पौधों को धूप चाहिए|છોડને સૂર્યપ્રકાશ જોઈએ|Plants make food using sunlight, water and air.|पौधे धूप, पानी और हवा से भोजन बनाते हैं।|છોડ સૂર્યપ્રકાશ, પાણી અને હવાથી ખોરાક બનાવે છે.|What do plants need to make food?|Sunlight|Chocolate|Plastic|0
-3|Maths|Times Tables|पहाड़े|substitute|Six times seven is forty-two.|छह सात की जगह बयालीस होते हैं।|છ ગુણ્યા સાત બરાબર બેતાલીસ.|What is 6 × 7?|36|42|48|1
+3|Maths|Times Tables|पहाड़े|substitute|Six times seven is forty-two.|छह गुणा सात बयालीस होता है।|છ ગુણ્યા સાત બરાબર બેતાલીસ થાય.|What is 6 × 7?|36|42|48|1
 4|GK|Our India|हमारा भारत|આપણું ભારત|The capital of India is New Delhi.|भारत की राजधानी नई दिल्ली है।|ભારતની રાજધાની નવી દિલ્હી છે.|Capital of India?|Mumbai|New Delhi|Ahmedabad|1
 4|GK|Our Gujarat|हमारा गुजरात|આપણું ગુજરાત|The capital of Gujarat is Gandhinagar.|गुजरात की राजधानी गांधीनगर है।|ગુજરાતની રાજધાની ગાંધીનગર છે.|Capital of Gujarat?|Ahmedabad|Surat|Gandhinagar|2
 5|STEM|Solar and Batteries|सौर और बैटरी|સોલાર અને બેટરી|Solar panels turn sunlight into electricity. Batteries store it for the night.|सौर पैनल धूप से बिजली बनाते हैं। बैटरी उसे रात के लिए रखती है।|સોલાર પેનલ સૂર્યપ્રકાશથી વીજળી બનાવે છે. બેટરી રાત માટે સંગ્રહે છે.|What stores solar power for night?|Battery|Panel|Wire|0
@@ -120,7 +147,7 @@ const LS=`1|Letters|A is for Apple 🍎|अ से अनार 🍎|અ થી 
 7|AI|AI Needs Examples|AI को उदाहरण चाहिए|AI ને ઉદાહરણ જોઈએ|AI learns from many examples, like pictures of cats and dogs.|AI बहुत से उदाहरणों से सीखता है, जैसे बिल्ली और कुत्ते की तस्वीरें।|AI ઘણા ઉદાહરણોથી શીખે છે, જેમ કે બિલાડી અને કૂતરાના ફોટા.|AI learns from…|Examples|Magic|Sleep|0
 8|Green Tech|Electric Vehicles|इलेक्ट्रिक वाहन|ઇલેક્ટ્રિક વાહનો|Electric vehicles run on batteries and make no smoke from the exhaust.|इलेक्ट्रिक वाहन बैटरी से चलते हैं और धुआँ नहीं छोड़ते।|ઇલેક્ટ્રિક વાહનો બેટરીથી ચાલે છે અને ધુમાડો છોડતા નથી.|An electric vehicle runs on…|A battery|Wood|Wind only|0`
 .split("\n").map((l,i)=>{const p=l.split("|");if(p[4]==="substitute")p[4]="substitute";return{id:i,e:+p[0],s:p[1],t:[p[2],p[3],p[4]],f:[p[5],p[6],p[7]],q:p[8],o:[p[9],p[10],p[11]],c:+p[12]}});
-LS[5].t[2]="ગુણાકાર ઘડિયા";
+LS[5].t[2]="ગુણાકાર શીખો";
 const WORDS=[["apple","सेब","સફરજન"],["water","पानी","પાણી"],["sun","सूरज","સૂરજ"],["moon","चाँद","ચાંદ"],["book","किताब","પુસ્તક"],["flower","फूल","ફૂલ"],["school","स्कूल","શાળા"],["tree","पेड़","ઝાડ"]];
 WORDS.push(["cat","बिल्ली","બિલાડી"],["dog","कुत्ता","કૂતરો"],["cow","गाय","ગાય"],["bird","चिड़िया","પક્ષી"],["fish","मछली","માછલી"],["elephant","हाथी","હાથી"],["red","लाल","લાલ"],["blue","नीला","વાદળી"],["green","हरा","લીલો"],["yellow","पीला","પીળો"],["mother","माँ","મા"],["father","पिता","પિતા"],["brother","भाई","ભાઈ"],["sister","बहन","બહેન"],["hand","हाथ","હાથ"],["eye","आँख","આંખ"],["house","घर","ઘર"],["milk","दूध","દૂધ"],["bread","रोटी","રોટલી"],["star","तारा","તારો"]);
 function eraQuiz(e){const qs=shuf(LS.filter(l=>l.e===e)).slice(0,3),c=$("les");c.hidden=false;let i=0,ok=0;(function show(){c.innerHTML="";if(i>=qs.length){const p=document.createElement("h3");p.textContent=ok>=2?`Era quiz passed ${ok}/${qs.length}! +5 ⭐`:`You got ${ok}/${qs.length}. Try the lessons again!`;c.appendChild(p);S.eq=S.eq||{};if(ok>=2&&!S.eq[e]){S.eq[e]=1;S.stars+=5}save();hdr();stickers();return}const l=qs[i],q=document.createElement("p");q.style.fontWeight="700";q.textContent=`❓ ${i+1}/${qs.length}: ${l.q}`;const bx=document.createElement("div");c.append(q,bx);opts(bx,l.o,l.c,g=>{if(g)ok++;setTimeout(()=>{i++;show()},900)})})()}
@@ -148,7 +175,7 @@ function lesson(l){const c=$("les");c.hidden=false;c.innerHTML="";
 $("cert").onclick=()=>{const b=$("certbox");if(S.stars<24){toast("Earn 24 ⭐ to unlock the certificate (you have "+S.stars+")");return}b.hidden=false;b.textContent=`🏆 Certificate of Little Star Mastery — ${S.name||"Little Star"} has finished ${Object.keys(S.done).length} lessons and earned ${S.stars} stars!`}
 // ---- Tabs ----
 const TABS=[["eras","🚀 Eras"],["draw","🎨 Draw"],["music","🎹 Music"],["spy","🕵️‍♀️ Spy HQ"],["stk","🦄 Stickers"],["gym","🏟️ Gym"],["par","⚙️ Parent"]];
-function tab(id){TABS.forEach(([k])=>$("t_"+k).hidden=k!==id);[...$("tabs").children].forEach((b,i)=>b.classList.toggle("on",TABS[i][0]===id))}
+function tab(id){TABS.forEach(([k])=>{const s=$("t_"+k);s.hidden=k!==id;s.setAttribute("role","tabpanel");s.setAttribute("aria-labelledby","tab_"+k)});$("tabs").setAttribute("role","tablist");$("tabs").setAttribute("aria-label","Sections");[...$("tabs").children].forEach((b,i)=>{const on=TABS[i][0]===id;b.classList.toggle("on",on);b.setAttribute("role","tab");b.id="tab_"+TABS[i][0];b.setAttribute("aria-selected",on?"true":"false");b.setAttribute("aria-controls","t_"+TABS[i][0]);b.tabIndex=on?0:-1});if(typeof tabHook==="function")tabHook(id)}
 TABS.splice(6,0,["cat","🚀 Future"]);
 TABS.forEach(([k,n])=>{const b=document.createElement("button");b.className="ghost";b.textContent=n;b.onclick=()=>tab(k);$("tabs").appendChild(b)});
 // ---- Draw ----
@@ -267,6 +294,23 @@ Diagram a digital payment and mark the fraud checks.
 Forecast next month’s demand from 12 months of data.`.split("\n");
 catalog(()=>{S.stars++;hdr();stickers()});
 hdr();renderEras();stickers();spy();gym();parent();tab("eras");
+
+function tabHook(id){}
+$("tabs").addEventListener("keydown",e=>{const bs=[...$("tabs").children],i=bs.indexOf(document.activeElement);if(i<0)return;let j=-1;if(e.key==="ArrowRight")j=(i+1)%bs.length;else if(e.key==="ArrowLeft")j=(i-1+bs.length)%bs.length;else if(e.key==="Home")j=0;else if(e.key==="End")j=bs.length-1;if(j<0)return;e.preventDefault();bs[j].focus();bs[j].click()});
+let kx=280,ky=180;cv.addEventListener("keydown",e=>{const d={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];if(!d)return;e.preventDefault();hue=(hue+6)%360;cx.strokeStyle=`hsl(${hue},90%,55%)`;cx.lineWidth=10;cx.lineCap="round";cx.beginPath();cx.moveTo(kx,ky);kx=Math.max(0,Math.min(cv.width,kx+d[0]));ky=Math.max(0,Math.min(cv.height,ky+d[1]));cx.lineTo(kx,ky);cx.stroke()});
+document.addEventListener("keydown",e=>{if(/^[1-8]$/.test(e.key)&&!$("t_music").hidden&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))note(+e.key-1)});
+
+function exportJSON(){const {key,proxy,...o}=S;o.v=2;return JSON.stringify(o)}
+function importJSON(txt){try{const o=JSON.parse(txt);if(!o||typeof o!=="object"||Array.isArray(o))throw 0;if(o.v&&o.v>2)toast("This backup is from a newer version; some data may be ignored");delete o.key;delete o.proxy;S=migrate({...S,...o});save();toast("Imported. Reloading…");setTimeout(()=>location.reload(),700)}catch(e){toast("That backup isn’t valid")}}
+function dlJSON(name){try{const b=new Blob([exportJSON()],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name+"-progress.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}catch(e){toast("Download isn’t available here. Use Export and copy the text.")}}
+function fileImport(f){const fr=new FileReader();fr.onload=()=>importJSON(String(fr.result));if(f.files[0])fr.readAsText(f.files[0])}
+function backupUI(host,name){const h=document.createElement("h4");h.textContent="Backup & restore";h.style.margin="14px 0 4px";const ta=document.createElement("textarea");ta.setAttribute("aria-label","Backup data");ta.style.cssText="width:100%;min-height:80px";
+ const r=document.createElement("div");r.className="row";r.style.marginTop="6px";
+ const mk=(t,f)=>{const b=document.createElement("button");b.className="ghost";b.textContent=t;b.onclick=f;r.appendChild(b)};
+ mk("Export",()=>{ta.value=exportJSON();try{navigator.clipboard.writeText(ta.value)}catch(e){}toast("Backup text ready")});mk("Download file",()=>dlJSON(name));mk("Import text",()=>importJSON(ta.value));
+ const f=document.createElement("input");f.type="file";f.accept=".json,application/json";f.setAttribute("aria-label","Choose backup file");f.onchange=()=>fileImport(f);
+ const p=document.createElement("p");p.style.cssText="font-size:13px;color:var(--mut)";p.textContent="Backups never include API keys. Progress is versioned, so older backups still load after updates. Download works on your own site; here, use Export and copy the text.";host.append(h,ta,r,f,p)}
+backupUI(document.querySelector("#t_par .card"),"tara-sneha");
 </script>
 </body>
 </html>
